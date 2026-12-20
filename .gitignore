@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+data/*.csv
+*.duckdb
+*.db
+.ipynb_checkpoints/
