@@ -5,6 +5,7 @@ OLIST DWH - RECONCILIATION REPORT
 Row counts
 OK     order_items -> fact_order_items                 112,650           112,650
 OK     payments -> fact_payments                       103,886           103,886
+OK     reviews -> fact_reviews                          99,224            99,224
 
 Totals (R$)
 OK     price                                     13,591,643.70     13,591,643.70
@@ -27,6 +28,7 @@ OK     fact_order_items.seller_key                           0                 0
 OK     fact_order_items.purchase_date_key                    0                 0
 OK     fact_payments.customer_key                            0                 0
 OK     fact_payments.purchase_date_key                       0                 0
+OK     fact_reviews.review_date_key                          0                 0
 
 Orphan keys (expected 0)
 OK     fact_order_items.customer_key                         0                 0
@@ -35,6 +37,7 @@ OK     fact_order_items.seller_key                           0                 0
 OK     fact_order_items.purchase_date_key                    0                 0
 OK     fact_payments.customer_key                            0                 0
 OK     fact_payments.purchase_date_key                       0                 0
+OK     fact_reviews.review_date_key                          0                 0
 
 ================================================================================
-RESULT: 24 of 24 checks OK, 0 errors
+RESULT: 27 of 27 checks OK, 0 errors

@@ -6,6 +6,7 @@
 -- One row per ordered item
 CREATE OR REPLACE VIEW v_items AS
 SELECT f.order_id,
+       s.seller_id,
        d.year,
        date_trunc('month', d.date)::DATE AS month,
        c.state        AS customer_state,
@@ -56,3 +57,18 @@ FROM fact_payments f
 JOIN dim_date d      ON d.date_key = f.purchase_date_key
 JOIN dim_customers c USING (customer_key)
 WHERE f.order_status NOT IN ('canceled', 'unavailable');
+
+-- One row per review, with the delivery outcome of its order
+CREATE OR REPLACE VIEW v_reviews AS
+SELECT r.review_id,
+       o.order_id,
+       o.year,
+       o.customer_state,
+       r.review_score,
+       r.comment_title,
+       r.comment_message,
+       CASE WHEN o.is_late = 1 THEN 'late'
+            WHEN o.is_late = 0 THEN 'on time'
+            ELSE 'not delivered' END AS delivery
+FROM fact_reviews r
+JOIN v_orders o USING (order_id);

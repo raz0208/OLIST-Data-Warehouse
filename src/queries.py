@@ -1,5 +1,6 @@
 """Run the queries of sql/queries.sql on the warehouse, with optional filters."""
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 import duckdb
@@ -24,11 +25,12 @@ def filter_options() -> dict[str, list]:
                 for col in ("year", "customer_state", "category")}
 
 
-def run_queries(years=(), states=(), categories=()) -> dict[str, pd.DataFrame]:
-    """Run every query on the selected data. An empty filter means "all".
+@contextmanager
+def filtered(years=(), states=(), categories=()):
+    """A read-only connection where the views only hold the selected data. Empty filter = all.
 
-    The three views are copied into filtered temporary tables with the same names. DuckDB looks
-    at temporary tables first, so the SQL in queries.sql works unchanged with any filter.
+    Each view is copied into a filtered temporary table with the same name. DuckDB looks at
+    temporary tables first, so the same SQL works unchanged with any filter.
     """
     conditions, params = [], []
     for column, values in (("year", years), ("customer_state", states)):
@@ -49,6 +51,12 @@ def run_queries(years=(), states=(), categories=()) -> dict[str, pd.DataFrame]:
         db = con.execute("SELECT current_database()").fetchone()[0]
         con.execute(f"CREATE TEMP TABLE v_items AS SELECT * FROM {db}.main.v_items{where(item_conditions)}",
                     item_params)
-        for view in ("v_orders", "v_payments"):
+        for view in ("v_orders", "v_payments", "v_reviews"):
             con.execute(f"CREATE TEMP TABLE {view} AS SELECT * FROM {db}.main.{view}{where(conditions)}", params)
+        yield con
+
+
+def run_queries(years=(), states=(), categories=()) -> dict[str, pd.DataFrame]:
+    """Run every query of queries.sql on the selected data."""
+    with filtered(years, states, categories) as con:
         return {name: con.execute(sql).df() for name, sql in load_queries().items()}

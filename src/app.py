@@ -1,9 +1,13 @@
 """Olist management dashboard. Run with: streamlit run src/app.py"""
+import time
+
 import duckdb
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+import analyst as ai
+import predict
 import queries as q
 
 st.set_page_config(page_title="Olist sales dashboard", page_icon=":material/storefront:", layout="wide")
@@ -195,8 +199,9 @@ for col, label, value in zip(
 ):
     col.metric(label, value, border=True)
 
-tab_sales, tab_geo, tab_delivery, tab_rating, tab_customers = st.tabs(
-    ["Sales", "Geography", "Deliveries", "Satisfaction", "Customers and payments"])
+tab_sales, tab_geo, tab_delivery, tab_rating, tab_customers, tab_ai, tab_risk = st.tabs(
+    ["Sales", "Geography", "Deliveries", "Satisfaction", "Customers and payments",
+     ":material/auto_awesome: AI analyst", "Delivery risk"])
 
 
 def full_months(df: pd.DataFrame) -> pd.DataFrame:
@@ -377,3 +382,170 @@ with tab_customers:
             fig.update_yaxes(gridcolor=C["grid"], zeroline=False, nticks=5, tickformat="~s", ticksuffix=" ")
             show(fig, "installments", 260)
     sources("repeat_rate", "payment_methods", "installments")
+
+# ---------- 6. AI analyst ----------
+def pick(df: pd.DataFrame, column: str, value: str, ascending: bool, minimum: int, size: str) -> str | None:
+    """The most extreme group with enough orders, to suggest a first analysis."""
+    big = df[df[size] >= minimum]
+    big = big if len(big) else df
+    return big.sort_values(value, ascending=ascending)[column].iloc[0] if len(big) else None
+
+
+def run_analysis(kind: str, target: str | None, question: str, model: str) -> None:
+    """Collect the data, stream the model's answer and keep it for the next reruns."""
+    scope = "years " + ", ".join(map(str, years)) if years else "all years, September 2016 to October 2018"
+    with q.filtered(years=tuple(years)) as con:
+        if kind == "state":
+            task = (f"Why do customers in {target} ({ai.STATE_NAMES[target]}) give low ratings, "
+                    "compared with Brazil as a whole? What should Olist do?")
+            context, found = ai.state_ratings(con, target), ""
+        elif kind == "category":
+            task = (f"Analyze the negative reviews of the category {target}. Is the problem the "
+                    "delivery, the product or the seller? What should Olist do?")
+            context, found = ai.category_reviews(con, target), ""
+        elif kind == "late":
+            task = (f"Why are deliveries to {target} ({ai.STATE_NAMES[target]}) late more often "
+                    "than in Brazil as a whole? What should Olist do?")
+            context, found = ai.late_deliveries(con, target), ""
+        else:
+            task = question
+            context, found = ai.question_context(con, question, choices["category"])
+    prompt = ai.build_prompt(task, context, scope)
+    st.markdown(f"#### {question}")
+    if found:
+        st.caption(f"Added details on {found}.")
+    start = time.time()
+    try:
+        with st.spinner("The model is reading the data…"):
+            answer = st.write_stream(ai.ask(model, prompt))
+    except Exception as err:  # the model stopped or Ollama closed
+        st.error(f"The model did not answer: {err}")
+        return
+    st.session_state.ai_answer = dict(question=question, answer=answer, prompt=prompt, model=model,
+                                      seconds=time.time() - start, found=found)
+    st.rerun()  # show the saved answer with its details
+
+
+with tab_ai:
+    heading("Ask the AI analyst",
+            "A language model running on this computer reads summaries from the warehouse and a "
+            "sample of reviews, then suggests causes and actions. Nothing leaves the computer. "
+            "It uses the year filter only. An answer takes about a minute.")
+    models = ai.installed_models()
+    if models is None:
+        st.warning("Ollama is not running. Install it from ollama.com and start it, "
+                   f"then run `ollama pull {ai.DEFAULT_MODEL}` in a terminal.", icon=":material/power_off:")
+    elif not models:
+        st.warning(f"Ollama has no model yet. Run `ollama pull {ai.DEFAULT_MODEL}` in a terminal, "
+                   "then reload this page.", icon=":material/download:")
+    else:
+        model = st.selectbox("Model", models, index=models.index(ai.DEFAULT_MODEL)
+                             if ai.DEFAULT_MODEL in models else 0)
+        state_names = lambda s: f"{s} – {ai.STATE_NAMES.get(s, s)}"  # noqa: E731
+        all_states, all_cats = choices["customer_state"], choices["category"]
+
+        def index_of(options, value):
+            return options.index(value) if value in options else 0
+
+        low_state = states[0] if states else pick(rated, "state", "avg_rating", True, 300, "rated_orders")
+        late_state = states[0] if states else pick(
+            d["delivery_by_state"], "state", "late_pct", False, 300, "delivered_orders")
+        low_cat = categories[0] if categories else pick(
+            d["rating_by_category"], "category", "avg_rating", True, 300, "rated_orders")
+
+        request = None
+        cards = st.columns(3)
+        with cards[0].container(border=True):
+            st.markdown("**Low ratings in a state**")
+            s1 = st.selectbox("State", all_states, index_of(all_states, low_state),
+                              format_func=state_names, key="ai_state_rating")
+            if st.button("Diagnose ratings", key="ai_b1", width="stretch", icon=":material/star_half:"):
+                request = ("state", s1, f"Why does {state_names(s1)} have low ratings?")
+        with cards[1].container(border=True):
+            st.markdown("**Negative reviews in a category**")
+            c1 = st.selectbox("Category", all_cats, index_of(all_cats, low_cat), format_func=nice,
+                              key="ai_category")
+            if st.button("Analyze reviews", key="ai_b2", width="stretch", icon=":material/reviews:"):
+                request = ("category", c1, f"What do the negative reviews of {nice(c1).lower()} say?")
+        with cards[2].container(border=True):
+            st.markdown("**Late deliveries in a state**")
+            s2 = st.selectbox("State", all_states, index_of(all_states, late_state),
+                              format_func=state_names, key="ai_state_late")
+            if st.button("Diagnose delays", key="ai_b3", width="stretch", icon=":material/local_shipping:"):
+                request = ("late", s2, f"Why are deliveries to {state_names(s2)} late?")
+
+        with st.form("ai_question", border=False):
+            text = st.text_input("Or ask your own question",
+                                 placeholder="For example: which categories should we fix first, and why?")
+            if st.form_submit_button("Ask", icon=":material/send:") and text.strip():
+                request = ("question", None, text.strip())
+
+        if request:
+            run_analysis(request[0], request[1], request[2], model)
+        elif "ai_answer" in st.session_state:
+            saved = st.session_state.ai_answer
+            st.markdown(f"#### {saved['question']}")
+            if saved["found"]:
+                st.caption(f"Added details on {saved['found']}.")
+            st.markdown(saved["answer"])
+            st.caption(f"Answered by {saved['model']} in {saved['seconds']:.0f} seconds. "
+                       "Check important numbers against the other tabs before acting on them.")
+            with st.expander("See the data sent to the model", icon=":material/database:"):
+                st.code(saved["prompt"], language=None, wrap_lines=True)
+
+# ---------- 7. Delivery risk ----------
+@st.cache_resource(show_spinner="Training the model…")
+def late_model(db_version: float) -> predict.LateModel:
+    return predict.train()
+
+
+with tab_risk:
+    lm = late_model(db_version)
+    heading("Will this order arrive late?",
+            "A model that scores each new order with the information known at checkout. It was "
+            "trained on orders bought before April 2018 and tested on the "
+            f"{lm.test_orders:,} delivered after. Not affected by the filters.")
+    a, b, c = st.columns(3)
+    a.metric("Late orders caught in the riskiest 10%", f"{lm.top10_capture:.0%}",
+             help="A random 10% of orders would hold 10% of the late ones")
+    b.metric("Late rate in the riskiest 10%", f"{lm.top10_rate:.1%}",
+             help=f"Against {lm.base_rate:.1%} for all orders in the test period")
+    c.metric("AUC", f"{lm.auc:.2f}", help="0.5 means guessing, 1.0 means perfect")
+
+    left, right = st.columns(2, gap="large")
+    with left, st.container(border=True):
+        st.markdown("**Try an order**")
+        o = lm.options
+        x1, x2 = st.columns(2)
+        order = dict(
+            customer_state=x1.selectbox("Customer state", o["customer_state"],
+                                        index_of(o["customer_state"], "RJ"), key="r_cs"),
+            seller_state=x2.selectbox("Seller state", o["seller_state"],
+                                      index_of(o["seller_state"], "SP"), key="r_ss"),
+            category=st.selectbox("Category", o["category"], index_of(o["category"], "bed_bath_table"),
+                                  format_func=nice, key="r_cat"),
+            promised_days=st.slider("Days promised to the customer", 3, 60, 24, key="r_days"),
+        )
+        x1, x2, x3 = st.columns(3)
+        order["price"] = float(x1.number_input("Order value (R$)", 1, 10_000, 120, step=10, key="r_price"))
+        order["freight"] = float(x2.number_input("Freight (R$)", 0, 500, 20, step=5, key="r_freight"))
+        order["weight_g"] = x3.number_input("Weight (g)", 0, 50_000, 1_500, step=250, key="r_weight")
+        x1, x2, x3 = st.columns(3)
+        order["purchase_month"] = x1.selectbox("Month of purchase", range(1, 13), 10,
+                                               format_func=lambda m: pd.Timestamp(2018, m, 1).strftime("%B"),
+                                               key="r_month")
+        order["items"] = x2.number_input("Items", 1, 20, 1, key="r_items")
+        order["sellers"] = x3.number_input("Sellers", 1, 5, 1, key="r_sellers")
+    with right:
+        risk = predict.late_risk(lm, order)
+        times = risk / lm.overall_rate
+        verdict = ("Lower risk than average" if times < 1 else
+                   "Higher risk than average" if times < 2 else "High risk: worth acting on")
+        st.metric("Chance of arriving late", f"{risk:.0%}", border=True)
+        st.markdown(f"**{verdict}.** That is {times:.1f} times the average order ({lm.overall_rate:.1%}).")
+        st.caption("Ways to act on a high score: promise a later date, choose a seller nearer the "
+                   "customer, or ship this order first.")
+        imp = lm.importance.clip(lower=0)
+        imp = (100 * imp / imp.sum()).sort_values(ascending=False).head(6).rename("pct").reset_index()
+        heading("What the model relies on", "Share of the model's accuracy that comes from each factor")
+        bars(imp, "index", "pct", "risk_importance", "{pct:.0f}%", "<b>{pct:.1f}%</b><br>{index}")

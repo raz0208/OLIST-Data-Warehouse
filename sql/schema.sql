@@ -4,6 +4,7 @@
 -- Facts go first: DuckDB cannot replace a dimension that a fact still references.
 DROP TABLE IF EXISTS fact_order_items;
 DROP TABLE IF EXISTS fact_payments;
+DROP TABLE IF EXISTS fact_reviews;
 
 -- ========== Dimensions ==========
 
@@ -78,4 +79,15 @@ CREATE OR REPLACE TABLE fact_payments (
     payment_installments  INTEGER NOT NULL,
     payment_value         DECIMAL(12, 2) NOT NULL,
     PRIMARY KEY (order_id, payment_sequential)
+);
+
+-- Grain: one row per review. Used for text analysis; fact_order_items keeps the average score.
+CREATE OR REPLACE TABLE fact_reviews (
+    review_id        VARCHAR NOT NULL,
+    order_id         VARCHAR NOT NULL,
+    review_date_key  INTEGER NOT NULL REFERENCES dim_date (date_key),
+    review_score     INTEGER NOT NULL,
+    comment_title    VARCHAR,               -- as written by the customer, in Portuguese
+    comment_message  VARCHAR,
+    PRIMARY KEY (review_id, order_id)
 );

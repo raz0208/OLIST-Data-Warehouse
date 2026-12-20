@@ -162,6 +162,15 @@ def transform(raw: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
             "order_id", "order_item_id", "customer_key", "product_key", "seller_key",
             "purchase_date_key", "order_status", "price", "freight_value",
             "delivery_days", "delay_days", "is_late", "review_score"]],
+        # RULE: review texts are kept as written (Portuguese). Blank comments become NULL.
+        "fact_reviews": pd.DataFrame({
+            "review_id": data["reviews"]["review_id"],
+            "order_id": data["reviews"]["order_id"],
+            "review_date_key": date_key(data["reviews"]["review_creation_date"]),
+            "review_score": data["reviews"]["review_score"],
+            "comment_title": data["reviews"]["review_comment_title"].str.strip().replace("", None),
+            "comment_message": data["reviews"]["review_comment_message"].str.strip().replace("", None),
+        }),
         "fact_payments": payments[[
             "order_id", "customer_key", "purchase_date_key", "order_status",
             "payment_sequential", "payment_type", "payment_installments", "payment_value"]],
@@ -192,6 +201,8 @@ def reconcile(con: duckdb.DuckDBPyConnection, raw: dict[str, pd.DataFrame]) -> b
          dwh("SELECT count(*) FROM fact_order_items"), count),
         ("Row counts", "payments -> fact_payments", len(payments),
          dwh("SELECT count(*) FROM fact_payments"), count),
+        ("Row counts", "reviews -> fact_reviews", len(raw["reviews"]),
+         dwh("SELECT count(*) FROM fact_reviews"), count),
 
         ("Totals (R$)", "price", items["price"].sum(),
          dwh("SELECT sum(price) FROM fact_order_items"), money),
@@ -226,6 +237,7 @@ def reconcile(con: duckdb.DuckDBPyConnection, raw: dict[str, pd.DataFrame]) -> b
         ("fact_order_items", "purchase_date_key", "dim_date", "date_key"),
         ("fact_payments", "customer_key", "dim_customers", "customer_key"),
         ("fact_payments", "purchase_date_key", "dim_date", "date_key"),
+        ("fact_reviews", "review_date_key", "dim_date", "date_key"),
     ]
     for fact, fk, _, _ in foreign_keys:
         checks.append(("NULL foreign keys (expected 0)", f"{fact}.{fk}", 0,

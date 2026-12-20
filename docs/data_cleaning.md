@@ -21,6 +21,7 @@ Each rule below is also a comment in `src/etl.py`. The CSV files are never chang
 |---|---|
 | Use the average score when an order has several reviews | 547 orders have 2 or 3 reviews. Joining them directly would duplicate items and inflate sales. |
 | `review_score` is NULL when the order has no review | A missing review is not a bad score. This affects 942 items. |
+| Keep every review, with its text, in `fact_reviews` | The AI analyst reads what customers wrote. Texts stay in Portuguese; blank comments become NULL. |
 
 ## Products
 
