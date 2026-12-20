@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # Scripts to run, in order (paths relative to the project root)
 STEPS = [
     "dataset.py",
+    "src/etl.py",
 ]
 
 for step in STEPS:

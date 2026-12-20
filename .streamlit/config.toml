@@ -1,0 +1,15 @@
+[theme]
+font = "system-ui, -apple-system, 'Segoe UI', sans-serif"
+baseRadius = "medium"
+
+[theme.light]
+primaryColor = "#257de0"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f5f5f5"
+textColor = "#191919"
+
+[theme.dark]
+primaryColor = "#338ced"
+backgroundColor = "#191919"
+secondaryBackgroundColor = "#262626"
+textColor = "#efefef"
