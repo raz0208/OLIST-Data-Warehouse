@@ -10,8 +10,9 @@ Each rule below is also a comment in `src/etl.py`. The CSV files are never chang
 | Store `order_status` in both fact tables | 775 orders have no items, mostly unavailable or canceled. They exist only in `fact_payments`, so it needs the status too. |
 | Parse all date columns to datetime | Text cannot be subtracted or compared reliably. |
 | An order counts as delivered only with status `delivered` **and** a delivery date | 8 delivered orders have no date, and 6 canceled orders have one. |
-| `delivery_days` and `is_late` are NULL when the order was not delivered | A 0 would look like a same-day or on-time delivery and distort the averages. |
+| `delivery_days`, `delay_days` and `is_late` are NULL when the order was not delivered | A 0 would look like a same-day or on-time delivery and distort the averages. |
 | `delivery_days` is the number of calendar days from purchase to delivery | It is easy to explain and consistent with `is_late`. |
+| `delay_days` is the delivery date minus the estimated date | Negative means early. It is needed to compare the size of the delay with the review score. |
 | `is_late` compares dates, not times | The estimated date is stored as midnight. Comparing times would count 7,826 late orders instead of 6,534, including those that arrived on the promised day. |
 
 ## Reviews

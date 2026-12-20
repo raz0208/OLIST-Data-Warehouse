@@ -61,6 +61,7 @@ CREATE OR REPLACE TABLE fact_order_items (
     price              DECIMAL(12, 2) NOT NULL,
     freight_value      DECIMAL(12, 2) NOT NULL,
     delivery_days      INTEGER,             -- NULL when not delivered
+    delay_days         INTEGER,             -- delivered minus estimated date (negative = early)
     is_late            INTEGER,             -- 1 / 0, NULL when not delivered
     review_score       DOUBLE,              -- average per order, NULL when no review
     PRIMARY KEY (order_id, order_item_id)

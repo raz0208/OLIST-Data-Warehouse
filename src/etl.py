@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 DB_FILE = ROOT / "olist_dwh.duckdb"
 SCHEMA_FILE = ROOT / "sql" / "schema.sql"
+VIEWS_FILE = ROOT / "sql" / "views.sql"
 REPORT_FILE = ROOT / "reconciliation_report.txt"
 
 # The geolocation file is not loaded: the star schema does not use coordinates.
@@ -113,7 +114,7 @@ def build_orders(orders: pd.DataFrame, reviews: pd.DataFrame,
     df = lookup(orders, dim_customers[["customer_id", "customer_key"]], on="customer_id")
     df["purchase_date_key"] = date_key(df["order_purchase_timestamp"])
 
-    # RULE: delivered = status 'delivered' AND a delivery date. Otherwise both measures are NULL.
+    # RULE: delivered = status 'delivered' AND a delivery date. Otherwise the measures are NULL.
     delivered = ((df["order_status"] == "delivered")
                  & df["order_delivered_customer_date"].notna())
     # RULE: compare dates, not times. The estimate is always stored as midnight, so comparing
@@ -122,6 +123,7 @@ def build_orders(orders: pd.DataFrame, reviews: pd.DataFrame,
     bought = df["order_purchase_timestamp"].dt.normalize()
     promised = df["order_estimated_delivery_date"].dt.normalize()
     df["delivery_days"] = (arrived - bought).dt.days.where(delivered).astype("Int64")
+    df["delay_days"] = (arrived - promised).dt.days.where(delivered).astype("Int64")
     df["is_late"] = (arrived > promised).astype("Int64").where(delivered)
 
     # RULE: several reviews for one order -> use the average, so no rows are duplicated.
@@ -159,7 +161,7 @@ def transform(raw: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
         "fact_order_items": items[[
             "order_id", "order_item_id", "customer_key", "product_key", "seller_key",
             "purchase_date_key", "order_status", "price", "freight_value",
-            "delivery_days", "is_late", "review_score"]],
+            "delivery_days", "delay_days", "is_late", "review_score"]],
         "fact_payments": payments[[
             "order_id", "customer_key", "purchase_date_key", "order_status",
             "payment_sequential", "payment_type", "payment_installments", "payment_value"]],
@@ -174,6 +176,7 @@ def load(con: duckdb.DuckDBPyConnection, tables: dict[str, pd.DataFrame]) -> Non
         con.register("new_rows", df)
         con.execute(f"INSERT INTO {name} BY NAME SELECT * FROM new_rows")
         con.unregister("new_rows")
+    con.execute(VIEWS_FILE.read_text(encoding="utf-8"))  # flat views used by sql/queries.sql
 
 
 # ---------- 4. Reconcile ----------
