@@ -1,5 +1,6 @@
 """Olist management dashboard. Run with: streamlit run src/app.py"""
 import time
+from string import Formatter
 
 import duckdb
 import pandas as pd
@@ -7,10 +8,41 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import analyst as ai
+import italian
 import predict
 import queries as q
 
 st.set_page_config(page_title="Olist sales dashboard", page_icon=":material/storefront:", layout="wide")
+
+# ---------- Language ----------
+ITALIAN = st.session_state.get("language") == "Italiano"  # set by the switch next to the title
+
+
+def say(text: str, /, *args, **values) -> str:
+    """The text in the selected language, with its {fields} filled in."""
+    if ITALIAN:
+        text = italian.TEXT.get(text, text)
+    if not args and not values:
+        return text
+    return (italian.ItalianNumbers() if ITALIAN else Formatter()).format(text, *args, **values)
+
+
+# The menus with translated options. The browser remembers a choice by the name it shows,
+# so the choices are sent again with their new names when the language changes.
+MENUS = ("f_category", "ai_category", "r_cat", "r_month", "query_")
+RESTORED = st.session_state.pop("restored", ())
+
+
+def keep_choices() -> None:
+    st.session_state.restored = [k for k in st.session_state if str(k).startswith(MENUS)]
+    for key in st.session_state.restored:
+        st.session_state[key] = st.session_state[key]
+
+
+def first_choice(key: str, index: int) -> int:
+    """The default option of a menu, unless keep_choices has just set it (Streamlit warns about both)."""
+    return 0 if key in RESTORED else index
+
 
 # ---------- Look ----------
 DARK = st.context.theme.type == "dark"
@@ -55,7 +87,10 @@ def show(fig: go.Figure, key: str, height: int) -> None:
     )
     fig.update_xaxes(automargin=True, fixedrange=True)
     fig.update_yaxes(automargin=True, fixedrange=True)
-    st.plotly_chart(fig, key=key, width="stretch", theme=None, config={"displayModeBar": False})
+    if ITALIAN:
+        fig.update_layout(separators=",.")
+    st.plotly_chart(fig, key=key, width="stretch", theme=None,
+                    config={"displayModeBar": False, **(italian.PLOTLY if ITALIAN else {})})
 
 
 def bars(df: pd.DataFrame, label: str, value: str, key: str, text: str, hover: str) -> None:
@@ -63,9 +98,9 @@ def bars(df: pd.DataFrame, label: str, value: str, key: str, text: str, hover: s
     rows = df.to_dict("records")
     fig = go.Figure(go.Bar(
         x=df[value], y=df[label].astype(str), orientation="h", width=0.6,
-        text=[text.format(**r) for r in rows], textposition="outside", cliponaxis=False,
+        text=[say(text, **r) for r in rows], textposition="outside", cliponaxis=False,
         textfont=dict(color=C["ink"]), marker=dict(color=C["main"], cornerradius=4),
-        customdata=[hover.format(**r) for r in rows], hovertemplate="%{customdata}<extra></extra>",
+        customdata=[say(hover, **r) for r in rows], hovertemplate="%{customdata}<extra></extra>",
     ))
     fig.update_xaxes(visible=False, range=[0, float(df[value].max() or 1) * 1.32])
     fig.update_yaxes(autorange="reversed", type="category", ticksuffix="  ",
@@ -78,7 +113,7 @@ def trend(df: pd.DataFrame, value: str, key: str, hover: str, prefix: str = "", 
     fig = go.Figure(go.Scatter(
         x=df["month"], y=df[value], mode="lines+markers" if len(df) < 3 else "lines",
         line=dict(color=C["main"], width=2), marker=dict(size=8),
-        customdata=[hover.format(**r) for r in df.to_dict("records")],
+        customdata=[say(hover, **r) for r in df.to_dict("records")],
         hovertemplate="%{customdata}<extra></extra>",
     ))
     fig.update_layout(hovermode="x")
@@ -100,10 +135,10 @@ def tile_map(df: pd.DataFrame, value: str, key: str, text: str, hover: str) -> N
         row = data.get(state)
         color = C["muted"]
         if row:
-            z[y][x], tips[y][x] = float(row[value]), hover.format(**row)
+            z[y][x], tips[y][x] = float(row[value]), say(hover, **row)
             level = (row[value] - low) / (high - low) if high > low else 0.5
             color = "#ffffff" if (level < 0.42 if DARK else level > 0.58) else "#0b0b0b"
-        label = f"<b>{state}</b><br>{text.format(**row)}" if row else state
+        label = f"<b>{state}</b><br>{say(text, **row)}" if row else state
         fig.add_annotation(x=x, y=y, text=label, showarrow=False, font=dict(size=12, color=color))
     fig.add_trace(go.Heatmap(
         z=z, text=tips, colorscale=RAMP, xgap=3, ygap=3, showscale=False, hoverongaps=False,
@@ -115,22 +150,28 @@ def tile_map(df: pd.DataFrame, value: str, key: str, text: str, hover: str) -> N
     show(fig, key, 430)
 
 
-def heading(title: str, note: str) -> None:
-    st.subheader(title)
-    st.caption(note)
+def heading(title: str, note: str, /, **values) -> None:
+    st.subheader(say(title))
+    st.caption(say(note, **values))
 
 
 def sources(*names: str) -> None:
     """The data and the SQL behind the charts of a tab."""
-    with st.expander("See the data and SQL", icon=":material/database:"):
-        name = st.selectbox("Query", names, format_func=lambda n: n.replace("_", " ").capitalize(),
+    with st.expander(say("See the data and SQL"), icon=":material/database:"):
+        name = st.selectbox(say("Query"), names, format_func=lambda n: say(n.replace("_", " ").capitalize()),
                             key=f"query_{names[0]}")
         st.dataframe(d[name], hide_index=True, width="stretch")
         st.code(SQL[name], language="sql")
 
 
 def nice(category: str) -> str:
-    return category.replace("_", " ").capitalize()
+    name = category.replace("_", " ").capitalize()
+    return italian.CATEGORIES.get(category, name) if ITALIAN else name
+
+
+def by_name(names: list[str]) -> list[str]:
+    """Categories in the alphabetical order of the selected language."""
+    return sorted(names, key=nice) if ITALIAN else names
 
 
 # ---------- Data ----------
@@ -139,7 +180,7 @@ def options(db_version: float):
     return q.filter_options()
 
 
-@st.cache_data(show_spinner="Running the queries…", max_entries=100)
+@st.cache_data(show_spinner=say("Running the queries…"), max_entries=100)
 def results(years, states, categories, db_version: float, sql_version: float):
     return q.run_queries(years, states, categories)
 
@@ -149,43 +190,48 @@ try:
     db_version, sql_version = q.DB_FILE.stat().st_mtime, q.QUERIES_FILE.stat().st_mtime
     choices = options(db_version)
 except (FileNotFoundError, duckdb.Error) as err:
-    st.error(f"The warehouse is not ready. Run `python src/run.py` first.\n\n{err}")
+    st.error(say("The warehouse is not ready. Run `python src/run.py` first.\n\n{err}", err=err))
     st.stop()
 SQL = q.load_queries()
 
 # ---------- Filters ----------
 with st.sidebar:
-    st.header("Filters")
-    years = st.multiselect("Year", choices["year"], placeholder="All years")
-    states = st.multiselect("Customer state", choices["customer_state"], placeholder="All states")
-    categories = st.multiselect("Category", choices["category"], format_func=nice,
-                                placeholder="All categories")
-    st.caption("With a category selected, delivery, rating, customer and payment figures cover "
-               "the orders that contain at least one item from it.")
+    st.header(say("Filters"))
+    # The keys keep the selection when the language, and so the labels, change.
+    years = st.multiselect(say("Year"), choices["year"], placeholder=say("All years"), key="f_year")
+    states = st.multiselect(say("Customer state"), choices["customer_state"],
+                            placeholder=say("All states"), key="f_state")
+    categories = st.multiselect(say("Category"), by_name(choices["category"]), format_func=nice,
+                                placeholder=say("All categories"), key="f_category")
+    st.caption(say("With a category selected, delivery, rating, customer and payment figures cover "
+                   "the orders that contain at least one item from it."))
 
 d = results(tuple(years), tuple(states), tuple(categories), db_version, sql_version)
 
 # ---------- Header ----------
-st.title("Olist sales dashboard")
-st.markdown("Revenue is the price of items sold, without freight. "
-            "Canceled and unavailable orders are left out.")
+title, switch = st.columns([4, 1], vertical_alignment="center")
+title.title(say("Olist sales dashboard"))
+switch.segmented_control("Language / Lingua", ["English", "Italiano"], default="English", required=True,
+                         key="language", label_visibility="collapsed", on_change=keep_choices)
+st.markdown(say("Revenue is the price of items sold, without freight. "
+                "Canceled and unavailable orders are left out."))
 
 total = d["overview"].iloc[0]
 if not total["orders"]:
-    st.info("No orders match these filters. Remove one to see data again.", icon=":material/filter_alt_off:")
+    st.info(say("No orders match these filters. Remove one to see data again."), icon=":material/filter_alt_off:")
     st.stop()
 delivery, corr, repeat = (d[n].iloc[0] for n in ("delivery_overview", "delay_correlation", "repeat_rate"))
 
 
 def number(value, pattern: str) -> str:
     """Format a number, or show a dash when there is nothing to measure."""
-    return "–" if pd.isna(value) else pattern.format(value)
+    return "–" if pd.isna(value) else say(pattern, value)
 
 
 def money(value: float) -> str:
     if value >= 999_500:
-        return f"R$ {value / 1e6:.1f}M"
-    return f"R$ {value / 1e3:.0f}K" if value >= 10_000 else f"R$ {value:,.0f}"
+        return say("R$ {:.1f}M", value / 1e6)
+    return say("R$ {:.0f}K", value / 1e3) if value >= 10_000 else say("R$ {:,.0f}", value)
 
 
 rated = d["rating_by_state"]
@@ -193,15 +239,15 @@ avg_rating = (rated["avg_rating"] * rated["rated_orders"]).sum() / rated["rated_
 for col, label, value in zip(
     st.columns(6),
     ["Revenue", "Orders", "Average order", "Late deliveries", "Average rating", "Repeat rate"],
-    [money(total["revenue"]), f"{total['orders']:,.0f}", f"R$ {total['aov']:,.0f}",
+    [money(total["revenue"]), say("{:,.0f}", total["orders"]), say("R$ {:,.0f}", total["aov"]),
      number(delivery["late_pct"], "{:.1f}%"), number(avg_rating, "{:.2f}"),
      number(repeat["repeat_rate_pct"], "{:.1f}%")],
 ):
-    col.metric(label, value, border=True)
+    col.metric(say(label), value, border=True)
 
 tab_sales, tab_geo, tab_delivery, tab_rating, tab_customers, tab_ai, tab_risk = st.tabs(
-    ["Sales", "Geography", "Deliveries", "Satisfaction", "Customers and payments",
-     ":material/auto_awesome: AI analyst", "Delivery risk"])
+    [say(name) for name in ("Sales", "Geography", "Deliveries", "Satisfaction", "Customers and payments",
+                            ":material/auto_awesome: AI analyst", "Delivery risk")])
 
 
 def full_months(df: pd.DataFrame) -> pd.DataFrame:
@@ -218,17 +264,18 @@ with tab_sales:
         d["sales_by_month"]) else "By month of purchase"
     left, right = st.columns(2, gap="large")
     with left:
-        heading("Monthly revenue", f"In R$. {period}.")
+        heading("Monthly revenue", "In R$. {period}.", period=say(period))
         trend(months, "revenue", "revenue", "<b>R$ {revenue:,.0f}</b><br>{orders:,} orders")
     with right:
-        heading("Average order value", f"In R$ per order. {period}.")
+        heading("Average order value", "In R$ per order. {period}.", period=say(period))
         trend(months, "aov", "aov", "<b>R$ {aov:,.2f}</b><br>{orders:,} orders")
 
     share = d["category_share"]
     top = share.head(12).assign(category=lambda x: x["category"].map(nice))
     heading("Revenue by category",
-            f"% of revenue. The {len(top)} largest of {len(share)} categories make up "
-            f"{top['share_pct'].sum():.0f}%." if len(share) > len(top) else "% of revenue")
+            "% of revenue. The {shown} largest of {total} categories make up {pct:.0f}%."
+            if len(share) > len(top) else "% of revenue",
+            shown=len(top), total=len(share), pct=top["share_pct"].sum())
     bars(top, "category", "share_pct", "categories", "{share_pct:.1f}%",
          "<b>{share_pct:.1f}%</b><br>R$ {revenue:,.0f}<br>{category}")
     sources("sales_by_month", "category_share", "overview")
@@ -253,12 +300,14 @@ with tab_geo:
     heading("In-state and out-of-state purchases",
             "Share of items bought from a seller in the customer's own state, or in another one")
     st.html('<div class="legend">' + "".join(
-        f'<span><i style="background:{colors[r.purchase_type]}"></i>{r.purchase_type}: {r.items_pct:.0f}% '
-        f'({r.items:,} items, average freight R$ {r.avg_freight:.2f})</span>'
+        f'<span><i style="background:{colors[r.purchase_type]}"></i>'
+        + say("{type}: {pct:.0f}% ({items:,} items, average freight R$ {freight:.2f})",
+              type=say(r.purchase_type), pct=r.items_pct, items=r.items, freight=r.avg_freight) + "</span>"
         for r in trade.itertuples()) + "</div>")
     fig = go.Figure([go.Bar(
         x=[r.items_pct], y=[""], orientation="h", marker=dict(color=colors[r.purchase_type], cornerradius=4),
-        hovertemplate=f"<b>{r.items_pct:.1f}%</b><br>{r.items:,} items<br>{r.purchase_type}<extra></extra>",
+        hovertemplate=say("<b>{pct:.1f}%</b><br>{items:,} items<br>{type}", pct=r.items_pct, items=r.items,
+                          type=say(r.purchase_type)) + "<extra></extra>",
     ) for r in trade.itertuples()])
     fig.update_layout(barmode="stack")
     fig.update_traces(marker_line=dict(width=2, color=C["surface"]))
@@ -277,20 +326,20 @@ with tab_geo:
 with tab_delivery:
     by_state = d["delivery_by_state"]
     if by_state.empty:
-        st.info("No delivered orders match these filters.")
+        st.info(say("No delivered orders match these filters."))
     else:
         left, right = st.columns(2, gap="large")
         with left:
-            heading("Average delivery time", f"Days from purchase to delivery, by customer state. "
-                                             f"Overall: {delivery['avg_days']:.1f} days.")
+            heading("Average delivery time", "Days from purchase to delivery, by customer state. "
+                                             "Overall: {days:.1f} days.", days=delivery["avg_days"])
             tile_map(by_state, "avg_days", "map_days", "{avg_days:.0f} d",
                      "<b>{avg_days:.1f} days</b><br>{delivered_orders:,} delivered orders<br>{state}")
         with right:
             late = by_state.sort_values("late_pct", ascending=False).head(13)
             heading("Late deliveries by state",
-                    f"% of delivered orders that arrived after the estimated date. Highest {len(late)}."
+                    "% of delivered orders that arrived after the estimated date. Highest {shown}."
                     if len(by_state) > len(late) else
-                    "% of delivered orders that arrived after the estimated date")
+                    "% of delivered orders that arrived after the estimated date", shown=len(late))
             bars(late, "state", "late_pct", "late_states", "{late_pct:.1f}%",
                  "<b>{late_pct:.1f}%</b> of {delivered_orders:,} orders<br>{state}")
         heading("Late deliveries over time", "% of delivered orders, by month of purchase")
@@ -301,38 +350,39 @@ with tab_delivery:
 # ---------- 4. Satisfaction ----------
 with tab_rating:
     if d["rating_by_delay"].empty:
-        st.info("No rated deliveries match these filters.")
+        st.info(say("No rated deliveries match these filters."))
     else:
         left, right = st.columns([3, 2], gap="large")
         with left:
             heading("Rating by arrival", "Average rating out of 5, compared with the estimated delivery date")
-            bars(d["rating_by_delay"], "arrival", "avg_rating", "rating_delay", "{avg_rating:.2f}",
+            by_arrival = d["rating_by_delay"].assign(arrival=lambda x: x["arrival"].map(say))
+            bars(by_arrival, "arrival", "avg_rating", "rating_delay", "{avg_rating:.2f}",
                  "<b>{avg_rating:.2f}</b> from {rated_orders:,} orders<br>{arrival}")
         with right:
             heading("Correlation with the rating", "From -1 to +1. Zero means no linear link.")
             a, b = st.columns(2)
-            a.metric("Days of delay", number(corr["corr_delay"], "{:.2f}"))
-            b.metric("Days to deliver", number(corr["corr_delivery_time"], "{:.2f}"))
-            st.markdown("A negative number means that ratings fall as the days go up. Delay is counted "
-                        "from the estimated date, so early orders have a negative delay.")
+            a.metric(say("Days of delay"), number(corr["corr_delay"], "{:.2f}"))
+            b.metric(say("Days to deliver"), number(corr["corr_delivery_time"], "{:.2f}"))
+            st.markdown(say("A negative number means that ratings fall as the days go up. Delay is counted "
+                            "from the estimated date, so early orders have a negative delay."))
 
     MIN_RATED = 50
     cats = d["rating_by_category"].assign(category=lambda x: x["category"].map(nice))
     enough = cats[cats["rated_orders"] >= MIN_RATED]
-    note = f"with at least {MIN_RATED} rated orders"
+    note = say("with at least {shown} rated orders", shown=MIN_RATED)
     if enough.empty:
-        enough, note = cats, "with any rated order"
+        enough, note = cats, say("with any rated order")
     tip = "<b>{avg_rating:.2f}</b> from {rated_orders:,} orders<br>{category}"
     if len(enough) > 16:
         left, right = st.columns(2, gap="large")
         with left:
-            heading("Best rated categories", f"Average rating out of 5, categories {note}")
+            heading("Best rated categories", "Average rating out of 5, categories {note}", note=note)
             bars(enough.head(8), "category", "avg_rating", "best", "{avg_rating:.2f}", tip)
         with right:
-            heading("Worst rated categories", f"Average rating out of 5, categories {note}")
+            heading("Worst rated categories", "Average rating out of 5, categories {note}", note=note)
             bars(enough.tail(8).iloc[::-1], "category", "avg_rating", "worst", "{avg_rating:.2f}", tip)
     elif len(enough):
-        heading("Rating by category", f"Average rating out of 5, categories {note}")
+        heading("Rating by category", "Average rating out of 5, categories {note}", note=note)
         bars(enough, "category", "avg_rating", "rating_cat", "{avg_rating:.2f}", tip)
 
     if len(rated):
@@ -352,15 +402,15 @@ with tab_rating:
 with tab_customers:
     heading("Returning customers", "People who bought on two or more different days, within the filters")
     a, b, c = st.columns(3)
-    a.metric("Repeat purchase rate", f"{repeat['repeat_rate_pct']:.1f}%")
-    b.metric("Returning customers", f"{repeat['returning_customers']:,.0f}",
-             help=f"Out of {repeat['customers']:,.0f} customers")
-    c.metric("Rate with same-day orders", f"{repeat['incl_same_day_pct']:.1f}%",
-             help="Also counts people whose orders were all placed on the same day")
+    a.metric(say("Repeat purchase rate"), say("{:.1f}%", repeat["repeat_rate_pct"]))
+    b.metric(say("Returning customers"), say("{:,.0f}", repeat["returning_customers"]),
+             help=say("Out of {customers:,.0f} customers", customers=repeat["customers"]))
+    c.metric(say("Rate with same-day orders"), say("{:.1f}%", repeat["incl_same_day_pct"]),
+             help=say("Also counts people whose orders were all placed on the same day"))
 
     left, right = st.columns(2, gap="large")
     pay = d["payment_methods"].assign(
-        payment_type=lambda x: x["payment_type"].str.replace("_", " ").str.capitalize())
+        payment_type=lambda x: x["payment_type"].str.replace("_", " ").str.capitalize().map(say))
     with left:
         heading("Payment methods", "% of payments. One order can have several.")
         if len(pay):
@@ -370,13 +420,13 @@ with tab_customers:
         heading("Credit card installments", "Number of payments by number of installments")
         inst = d["installments"]
         if inst.empty:
-            st.info("No credit card payments match these filters.")
+            st.info(say("No credit card payments match these filters."))
         else:
             fig = go.Figure(go.Bar(
                 x=inst["installments"], y=inst["payments"], width=0.7,
                 marker=dict(color=C["main"], cornerradius=4), customdata=inst["avg_value"],
-                hovertemplate="<b>%{y:,} payments</b><br>R$ %{customdata:,.0f} on average"
-                              "<br>%{x} installments<extra></extra>"))
+                hovertemplate=say("<b>%{y:,} payments</b><br>R$ %{customdata:,.0f} on average"
+                                  "<br>%{x} installments<extra></extra>")))
             fig.update_xaxes(dtick=1 if inst["installments"].max() <= 12 else 2, tick0=1,
                              showline=True, linecolor=C["axis"], showgrid=False)
             fig.update_yaxes(gridcolor=C["grid"], zeroline=False, nticks=5, tickformat="~s", ticksuffix=" ")
@@ -391,21 +441,28 @@ def pick(df: pd.DataFrame, column: str, value: str, ascending: bool, minimum: in
     return big.sort_values(value, ascending=ascending)[column].iloc[0] if len(big) else None
 
 
+def topics(found: str) -> str:
+    """The state and category found in a question, such as "state SP, category toys"."""
+    return found.replace("state ", "stato ").replace("category ", "categoria ") if ITALIAN else found
+
+
 def run_analysis(kind: str, target: str | None, question: str, model: str) -> None:
     """Collect the data, stream the model's answer and keep it for the next reruns."""
     scope = "years " + ", ".join(map(str, years)) if years else "all years, September 2016 to October 2018"
     with q.filtered(years=tuple(years)) as con:
         if kind == "state":
-            task = (f"Why do customers in {target} ({ai.STATE_NAMES[target]}) give low ratings, "
-                    "compared with Brazil as a whole? What should Olist do?")
+            task = say("Why do customers in {state} ({name}) give low ratings, "
+                       "compared with Brazil as a whole? What should Olist do?",
+                       state=target, name=ai.STATE_NAMES[target])
             context, found = ai.state_ratings(con, target), ""
         elif kind == "category":
-            task = (f"Analyze the negative reviews of the category {target}. Is the problem the "
-                    "delivery, the product or the seller? What should Olist do?")
+            task = say("Analyze the negative reviews of the category {category}. Is the problem the "
+                       "delivery, the product or the seller? What should Olist do?", category=target)
             context, found = ai.category_reviews(con, target), ""
         elif kind == "late":
-            task = (f"Why are deliveries to {target} ({ai.STATE_NAMES[target]}) late more often "
-                    "than in Brazil as a whole? What should Olist do?")
+            task = say("Why are deliveries to {state} ({name}) late more often "
+                       "than in Brazil as a whole? What should Olist do?",
+                       state=target, name=ai.STATE_NAMES[target])
             context, found = ai.late_deliveries(con, target), ""
         else:
             task = question
@@ -413,13 +470,13 @@ def run_analysis(kind: str, target: str | None, question: str, model: str) -> No
     prompt = ai.build_prompt(task, context, scope)
     st.markdown(f"#### {question}")
     if found:
-        st.caption(f"Added details on {found}.")
+        st.caption(say("Added details on {found}.", found=topics(found)))
     start = time.time()
     try:
-        with st.spinner("The model is reading the data…"):
+        with st.spinner(say("The model is reading the data…")):
             answer = st.write_stream(ai.ask(model, prompt))
     except Exception as err:  # the model stopped or Ollama closed
-        st.error(f"The model did not answer: {err}")
+        st.error(say("The model did not answer: {err}", err=err))
         return
     st.session_state.ai_answer = dict(question=question, answer=answer, prompt=prompt, model=model,
                                       seconds=time.time() - start, found=found)
@@ -433,16 +490,17 @@ with tab_ai:
             "It uses the year filter only. An answer takes about a minute.")
     models = ai.installed_models()
     if models is None:
-        st.warning("Ollama is not running. Install it from ollama.com and start it, "
-                   f"then run `ollama pull {ai.DEFAULT_MODEL}` in a terminal.", icon=":material/power_off:")
+        st.warning(say("Ollama is not running. Install it from ollama.com and start it, "
+                       "then run `ollama pull {model}` in a terminal.", model=ai.DEFAULT_MODEL),
+                   icon=":material/power_off:")
     elif not models:
-        st.warning(f"Ollama has no model yet. Run `ollama pull {ai.DEFAULT_MODEL}` in a terminal, "
-                   "then reload this page.", icon=":material/download:")
+        st.warning(say("Ollama has no model yet. Run `ollama pull {model}` in a terminal, "
+                       "then reload this page.", model=ai.DEFAULT_MODEL), icon=":material/download:")
     else:
-        model = st.selectbox("Model", models, index=models.index(ai.DEFAULT_MODEL)
-                             if ai.DEFAULT_MODEL in models else 0)
+        model = st.selectbox(say("Model"), models, index=models.index(ai.DEFAULT_MODEL)
+                             if ai.DEFAULT_MODEL in models else 0, key="ai_model")
         state_names = lambda s: f"{s} – {ai.STATE_NAMES.get(s, s)}"  # noqa: E731
-        all_states, all_cats = choices["customer_state"], choices["category"]
+        all_states, all_cats = choices["customer_state"], by_name(choices["category"])
 
         def index_of(options, value):
             return options.index(value) if value in options else 0
@@ -456,28 +514,29 @@ with tab_ai:
         request = None
         cards = st.columns(3)
         with cards[0].container(border=True):
-            st.markdown("**Low ratings in a state**")
-            s1 = st.selectbox("State", all_states, index_of(all_states, low_state),
+            st.markdown(say("**Low ratings in a state**"))
+            s1 = st.selectbox(say("State"), all_states, index_of(all_states, low_state),
                               format_func=state_names, key="ai_state_rating")
-            if st.button("Diagnose ratings", key="ai_b1", width="stretch", icon=":material/star_half:"):
-                request = ("state", s1, f"Why does {state_names(s1)} have low ratings?")
+            if st.button(say("Diagnose ratings"), key="ai_b1", width="stretch", icon=":material/star_half:"):
+                request = ("state", s1, say("Why does {state} have low ratings?", state=state_names(s1)))
         with cards[1].container(border=True):
-            st.markdown("**Negative reviews in a category**")
-            c1 = st.selectbox("Category", all_cats, index_of(all_cats, low_cat), format_func=nice,
-                              key="ai_category")
-            if st.button("Analyze reviews", key="ai_b2", width="stretch", icon=":material/reviews:"):
-                request = ("category", c1, f"What do the negative reviews of {nice(c1).lower()} say?")
+            st.markdown(say("**Negative reviews in a category**"))
+            c1 = st.selectbox(say("Category"), all_cats, first_choice("ai_category", index_of(all_cats, low_cat)),
+                              format_func=nice, key="ai_category")
+            if st.button(say("Analyze reviews"), key="ai_b2", width="stretch", icon=":material/reviews:"):
+                request = ("category", c1,
+                           say("What do the negative reviews of {category} say?", category=nice(c1).lower()))
         with cards[2].container(border=True):
-            st.markdown("**Late deliveries in a state**")
-            s2 = st.selectbox("State", all_states, index_of(all_states, late_state),
+            st.markdown(say("**Late deliveries in a state**"))
+            s2 = st.selectbox(say("State"), all_states, index_of(all_states, late_state),
                               format_func=state_names, key="ai_state_late")
-            if st.button("Diagnose delays", key="ai_b3", width="stretch", icon=":material/local_shipping:"):
-                request = ("late", s2, f"Why are deliveries to {state_names(s2)} late?")
+            if st.button(say("Diagnose delays"), key="ai_b3", width="stretch", icon=":material/local_shipping:"):
+                request = ("late", s2, say("Why are deliveries to {state} late?", state=state_names(s2)))
 
         with st.form("ai_question", border=False):
-            text = st.text_input("Or ask your own question",
-                                 placeholder="For example: which categories should we fix first, and why?")
-            if st.form_submit_button("Ask", icon=":material/send:") and text.strip():
+            text = st.text_input(say("Or ask your own question"), key="ai_text",
+                                 placeholder=say("For example: which categories should we fix first, and why?"))
+            if st.form_submit_button(say("Ask"), key="ai_ask", icon=":material/send:") and text.strip():
                 request = ("question", None, text.strip())
 
         if request:
@@ -486,17 +545,22 @@ with tab_ai:
             saved = st.session_state.ai_answer
             st.markdown(f"#### {saved['question']}")
             if saved["found"]:
-                st.caption(f"Added details on {saved['found']}.")
+                st.caption(say("Added details on {found}.", found=topics(saved["found"])))
             st.markdown(saved["answer"])
-            st.caption(f"Answered by {saved['model']} in {saved['seconds']:.0f} seconds. "
-                       "Check important numbers against the other tabs before acting on them.")
-            with st.expander("See the data sent to the model", icon=":material/database:"):
+            st.caption(say("Answered by {model} in {seconds:.0f} seconds. "
+                           "Check important numbers against the other tabs before acting on them.",
+                           model=saved["model"], seconds=saved["seconds"]))
+            with st.expander(say("See the data sent to the model"), icon=":material/database:"):
                 st.code(saved["prompt"], language=None, wrap_lines=True)
 
 # ---------- 7. Delivery risk ----------
-@st.cache_resource(show_spinner="Training the model…")
+@st.cache_resource(show_spinner=say("Training the model…"))
 def late_model(db_version: float) -> predict.LateModel:
     return predict.train()
+
+
+def month_name(month: int) -> str:
+    return italian.MONTHS[month - 1].capitalize() if ITALIAN else pd.Timestamp(2018, month, 1).strftime("%B")
 
 
 with tab_risk:
@@ -504,48 +568,51 @@ with tab_risk:
     heading("Will this order arrive late?",
             "A model that scores each new order with the information known at checkout. It was "
             "trained on orders bought before April 2018 and tested on the "
-            f"{lm.test_orders:,} delivered after. Not affected by the filters.")
+            "{orders:,} delivered after. Not affected by the filters.", orders=lm.test_orders)
     a, b, c = st.columns(3)
-    a.metric("Late orders caught in the riskiest 10%", f"{lm.top10_capture:.0%}",
-             help="A random 10% of orders would hold 10% of the late ones")
-    b.metric("Late rate in the riskiest 10%", f"{lm.top10_rate:.1%}",
-             help=f"Against {lm.base_rate:.1%} for all orders in the test period")
-    c.metric("AUC", f"{lm.auc:.2f}", help="0.5 means guessing, 1.0 means perfect")
+    a.metric(say("Late orders caught in the riskiest 10%"), say("{:.0%}", lm.top10_capture),
+             help=say("A random 10% of orders would hold 10% of the late ones"))
+    b.metric(say("Late rate in the riskiest 10%"), say("{:.1%}", lm.top10_rate),
+             help=say("Against {rate:.1%} for all orders in the test period", rate=lm.base_rate))
+    c.metric(say("AUC"), say("{:.2f}", lm.auc), help=say("0.5 means guessing, 1.0 means perfect"))
 
     left, right = st.columns(2, gap="large")
     with left, st.container(border=True):
-        st.markdown("**Try an order**")
+        st.markdown(say("**Try an order**"))
         o = lm.options
         x1, x2 = st.columns(2)
         order = dict(
-            customer_state=x1.selectbox("Customer state", o["customer_state"],
+            customer_state=x1.selectbox(say("Customer state"), o["customer_state"],
                                         index_of(o["customer_state"], "RJ"), key="r_cs"),
-            seller_state=x2.selectbox("Seller state", o["seller_state"],
+            seller_state=x2.selectbox(say("Seller state"), o["seller_state"],
                                       index_of(o["seller_state"], "SP"), key="r_ss"),
-            category=st.selectbox("Category", o["category"], index_of(o["category"], "bed_bath_table"),
+            category=st.selectbox(say("Category"), by_name(o["category"]),
+                                  first_choice("r_cat", index_of(by_name(o["category"]), "bed_bath_table")),
                                   format_func=nice, key="r_cat"),
-            promised_days=st.slider("Days promised to the customer", 3, 60, 24, key="r_days"),
+            promised_days=st.slider(say("Days promised to the customer"), 3, 60, 24, key="r_days"),
         )
         x1, x2, x3 = st.columns(3)
-        order["price"] = float(x1.number_input("Order value (R$)", 1, 10_000, 120, step=10, key="r_price"))
-        order["freight"] = float(x2.number_input("Freight (R$)", 0, 500, 20, step=5, key="r_freight"))
-        order["weight_g"] = x3.number_input("Weight (g)", 0, 50_000, 1_500, step=250, key="r_weight")
+        order["price"] = float(x1.number_input(say("Order value (R$)"), 1, 10_000, 120, step=10, key="r_price"))
+        order["freight"] = float(x2.number_input(say("Freight (R$)"), 0, 500, 20, step=5, key="r_freight"))
+        order["weight_g"] = x3.number_input(say("Weight (g)"), 0, 50_000, 1_500, step=250, key="r_weight")
         x1, x2, x3 = st.columns(3)
-        order["purchase_month"] = x1.selectbox("Month of purchase", range(1, 13), 10,
-                                               format_func=lambda m: pd.Timestamp(2018, m, 1).strftime("%B"),
+        order["purchase_month"] = x1.selectbox(say("Month of purchase"), range(1, 13), first_choice("r_month", 10),
+                                               format_func=month_name,
                                                key="r_month")
-        order["items"] = x2.number_input("Items", 1, 20, 1, key="r_items")
-        order["sellers"] = x3.number_input("Sellers", 1, 5, 1, key="r_sellers")
+        order["items"] = x2.number_input(say("Items"), 1, 20, 1, key="r_items")
+        order["sellers"] = x3.number_input(say("Sellers"), 1, 5, 1, key="r_sellers")
     with right:
         risk = predict.late_risk(lm, order)
         times = risk / lm.overall_rate
         verdict = ("Lower risk than average" if times < 1 else
                    "Higher risk than average" if times < 2 else "High risk: worth acting on")
-        st.metric("Chance of arriving late", f"{risk:.0%}", border=True)
-        st.markdown(f"**{verdict}.** That is {times:.1f} times the average order ({lm.overall_rate:.1%}).")
-        st.caption("Ways to act on a high score: promise a later date, choose a seller nearer the "
-                   "customer, or ship this order first.")
+        st.metric(say("Chance of arriving late"), say("{:.0%}", risk), border=True)
+        st.markdown(say("**{verdict}.** That is {times:.1f} times the average order ({rate:.1%}).",
+                        verdict=say(verdict), times=times, rate=lm.overall_rate))
+        st.caption(say("Ways to act on a high score: promise a later date, choose a seller nearer the "
+                       "customer, or ship this order first."))
         imp = lm.importance.clip(lower=0)
         imp = (100 * imp / imp.sum()).sort_values(ascending=False).head(6).rename("pct").reset_index()
+        imp["index"] = imp["index"].map(say)
         heading("What the model relies on", "Share of the model's accuracy that comes from each factor")
         bars(imp, "index", "pct", "risk_importance", "{pct:.0f}%", "<b>{pct:.1f}%</b><br>{index}")

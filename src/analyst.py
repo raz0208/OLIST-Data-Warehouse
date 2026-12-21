@@ -26,14 +26,26 @@ STATE_NAMES = {
 SYSTEM_PROMPT = """You are a senior e-commerce analyst at Olist, a Brazilian online marketplace.
 You receive aggregated data from the company's data warehouse and sometimes a sample of customer reviews written in Portuguese.
 
-Rules:
+Your readers are business managers. They do not know the database.
+
+# Language
+Answer in the language of the question: English question, English answer; Italian question, Italian answer.
+For any other language, answer in English. The data is in English and Portuguese: that never changes your language.
+
+# Data
 - Use only the data you are given. Cite the numbers you rely on. If the data cannot answer something, say so.
-- Start from the section "Largest differences from Brazil": it lists what is most unusual.
+- Start from the section "Largest differences from Brazil", when there is one: it lists what is most unusual.
 - Use every table you are given. Do not claim that data is missing when a table covers it.
 - Ratings go from 1 to 5. "negative" means a rating of 1 or 2. "late" means delivered after the estimated date.
 - Never invent customer quotes. Quote only reviews from a section called "Sample of ... negative reviews",
-  and always translate them into English: never quote Portuguese.
-- Answer in English, in Markdown, in under 300 words, using exactly the sections the question asks for."""
+  and always translate them into the language of the answer: never quote Portuguese.
+
+# Readable names
+Names with underscores, such as avg_rating or office_furniture, are database codes. Never show them.
+Write the readable name instead, in the language of the answer.
+
+# Format
+Markdown, under 300 words, using exactly the sections the question asks for."""
 
 REVIEW_SECTION = "**What customers say**"
 
@@ -282,18 +294,51 @@ def has_reviews(prompt: str) -> bool:
     return "negative reviews (Portuguese)" in prompt
 
 
+# Without accents. None of these is a common word in English, Portuguese or Spanish.
+ITALIAN_WORDS = set("""perche quali quale quanti quante che sono il gli di della delle degli nel nella nelle piu
+    vanno dovremmo possiamo abbiamo hanno migliorare consegna consegne ritardo ritardi
+    recensione recensioni valutazione valutazioni clienti categorie venditori vendite pagamenti ordini prodotti
+    spedizione spedizioni""".split())
+
+
 def build_prompt(task: str, context: str, scope: str) -> str:
     """The question, the data, and the answer format. Small models follow instructions
     best when they come right next to the question."""
     sections = ["**Diagnosis**: 3 to 5 bullet points, each with a number from the data"]
     if has_reviews(context):
         sections.append(f"{REVIEW_SECTION}: 2 or 3 themes from the review sample, "
-                        "each with one short quote translated into English")
+                        "each with one short quote translated into the language of the answer")
     sections += ["**Recommended actions**: 3 numbered, concrete actions",
                  "**Caveats**: 1 or 2 bullet points"]
     layout = "\n".join(f"{i}. {s}" for i, s in enumerate(sections, 1))
-    return (f"Question: {task}\n\nData scope: {scope}\n\n{context}\n\n"
-            f"Answer the question with exactly these sections, in this order:\n{layout}")
+    prompt = (f"Question: {task}\n\nData scope: {scope}\n\n{context}\n\n"
+              "Readable names to use instead of the database codes:\n"
+              "avg_rating = Average rating; negative_reviews_pct = Negative reviews (%); "
+              "late_pct and late_deliveries_pct = Late deliveries (%); "
+              "delivery_days and avg_delivery_days = Average delivery time (days); "
+              "avg_promised_days = Promised delivery time (days); not_delivered_pct = Orders not delivered (%); "
+              "avg_price = Average price (R$); avg_freight = Average shipping cost (R$); "
+              "freight_as_pct_of_price = Shipping cost as % of price; "
+              "items_from_local_sellers_pct = Items from sellers in the same state (%); "
+              "revenue_brl = Revenue (R$); value_brl = Payment value (R$); avg_installments = Average installments.\n"
+              "Any other code, categories included: replace the underscores with spaces.\n"
+              "Write \"Late deliveries: X%\", never \"late_pct of X%\". Write \"Office furniture\", never "
+              "\"office_furniture\". Write \"Home comfort\", never \"home_confort\".\n\n"
+              f"Answer the question with exactly these sections, in this order:\n{layout}\n\n"
+              "Keep the titles in bold. Use readable names only, no underscores.\n\n")
+    # Small models do not follow "if the question is in Italian" reliably: give them one direct instruction.
+    if ITALIAN_WORDS & set(re.findall(r"[a-z]+", plain(task))):
+        titles = "**Diagnosi**, " + ("**Cosa dicono i clienti**, " if has_reviews(context) else "")
+        return prompt + (f"Rispondi interamente in italiano. Titoli: {titles}**Azioni consigliate**, **Avvertenze**.\n"
+                         "Le recensioni sono in portoghese: scrivi ogni citazione solo in italiano, già tradotta.\n"
+                         "Usa nomi leggibili, senza trattini bassi: Valutazione media, Consegne in ritardo, "
+                         "Recensioni negative. Scrivi i nomi delle categorie con gli spazi.\n\n"
+                         f"Domanda: {task}\nRisposta in italiano, citazioni comprese:")
+    return prompt + ("The titles above are in English. If the question is in Italian, translate them and write all the text "
+                     "in Italian, customer quotes included. If the question is in English, keep them and write in English, "
+                     "customer quotes included.\n\n"
+                     f"Question: {task}\n"
+                     "Answer, in the language of the question and with readable names (no underscores):")
 
 
 def ask(model: str, prompt: str) -> Iterator[str]:
