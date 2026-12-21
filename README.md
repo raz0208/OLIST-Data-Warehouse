@@ -1,4 +1,4 @@
-# Olist data warehouse
+# Olist Data Warehouse
 
 A data warehouse for the [Olist Brazilian e-commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (about 100,000 orders, 2016 to 2018).
 
