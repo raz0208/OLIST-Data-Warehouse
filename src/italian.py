@@ -187,55 +187,57 @@ TEXT = {
         "<b>%{y:,} pagamenti</b><br>R$ %{customdata:,.0f} in media<br>Rate: %{x}<extra></extra>",
 
     # ---------- 6. AI analyst. The model answers in the language of the question. ----------
-    "Why do customers in {state} ({name}) give low ratings, "
-    "compared with Brazil as a whole? What should Olist do?":
-        "Perché i clienti in {state} ({name}) danno valutazioni basse, "
-        "rispetto al Brasile nel suo complesso? Che cosa dovrebbe fare Olist?",
-    "Analyze the negative reviews of the category {category}. Is the problem the "
-    "delivery, the product or the seller? What should Olist do?":
-        "Analizza le recensioni negative della categoria {category}. Il problema è la "
-        "consegna, il prodotto o il venditore? Che cosa dovrebbe fare Olist?",
-    "Why are deliveries to {state} ({name}) late more often "
-    "than in Brazil as a whole? What should Olist do?":
-        "Perché le consegne in {state} ({name}) sono in ritardo più spesso "
-        "che nel Brasile nel suo complesso? Che cosa dovrebbe fare Olist?",
-    "Added details on {found}.": "Aggiunti i dettagli su: {found}.",
-    "The model is reading the data…": "Il modello sta leggendo i dati…",
-    "The model did not answer: {err}": "Il modello non ha risposto: {err}",
-    "Ask the AI analyst": "Chiedi all'analista IA",
-    "A language model running on this computer reads summaries from the warehouse and a "
-    "sample of reviews, then suggests causes and actions. Nothing leaves the computer. "
-    "It uses the year filter only. An answer takes about a minute.":
-        "Un modello linguistico in esecuzione su questo computer legge i riepiloghi del data warehouse e un "
-        "campione di recensioni, poi suggerisce cause e azioni. Nessun dato lascia il computer. "
-        "Usa solo il filtro dell'anno. Una risposta richiede circa un minuto.",
+    "Ask the data": "Interroga i dati",
+    "Write a question in English or Italian. A language model running on this computer turns it into SQL, "
+    "the warehouse runs the query, and the model explains the result. Nothing leaves the computer. "
+    "The filters do not apply here: name the year, state or category in the question.":
+        "Scrivi una domanda in italiano o in inglese. Un modello linguistico in esecuzione su questo computer la "
+        "traduce in SQL, il data warehouse esegue la query e il modello spiega il risultato. Nessun dato lascia il "
+        "computer. I filtri qui non valgono: indica l'anno, lo stato o la categoria nella domanda.",
     "Ollama is not running. Install it from ollama.com and start it, "
     "then run `ollama pull {model}` in a terminal.":
         "Ollama non è in esecuzione. Installalo da ollama.com e avvialo, "
         "poi esegui `ollama pull {model}` in un terminale.",
     "Ollama has no model yet. Run `ollama pull {model}` in a terminal, then reload this page.":
         "Ollama non ha ancora un modello. Esegui `ollama pull {model}` in un terminale, poi ricarica la pagina.",
-    "Model": "Modello",
-    "State": "Stato",
-    "**Low ratings in a state**": "**Valutazioni basse in uno stato**",
-    "Diagnose ratings": "Analizza le valutazioni",
-    "Why does {state} have low ratings?": "Perché {state} ha valutazioni basse?",
-    "**Negative reviews in a category**": "**Recensioni negative in una categoria**",
-    "Analyze reviews": "Analizza le recensioni",
-    "What do the negative reviews of {category} say?":
-        "Che cosa dicono le recensioni negative della categoria {category}?",
-    "**Late deliveries in a state**": "**Consegne in ritardo in uno stato**",
-    "Diagnose delays": "Analizza i ritardi",
-    "Why are deliveries to {state} late?": "Perché le consegne in {state} sono in ritardo?",
-    "Or ask your own question": "Oppure fai una domanda",
-    "For example: which categories should we fix first, and why?":
-        "Per esempio: quali categorie dovremmo sistemare per prime, e perché?",
+    "The warehouse was built with an older version of the project. "
+    "Run `python src/etl.py`, then reload this page.":
+        "Il data warehouse è stato creato con una versione precedente del progetto. "
+        "Esegui `python src/etl.py`, poi ricarica la pagina.",
+    "Your question": "La tua domanda",
+    "For example: how many orders did we receive in May 2018?":
+        "Per esempio: quanti ordini abbiamo ricevuto a maggio 2018?",
     "Ask": "Chiedi",
-    "Answered by {model} in {seconds:.0f} seconds. "
-    "Check important numbers against the other tabs before acting on them.":
-        "Risposta di {model} in {seconds:.0f} secondi. "
-        "Verifica i numeri importanti nelle altre schede prima di agire.",
-    "See the data sent to the model": "Vedi i dati inviati al modello",
+    "Which 5 states have the highest revenue?": "Quali sono i 5 stati con il fatturato più alto?",
+    "Show the number of orders per month in 2018": "Mostra il numero di ordini per mese nel 2018",
+    "Which 10 categories have the highest percentage of late deliveries?":
+        "Quali 10 categorie hanno la percentuale più alta di consegne in ritardo?",
+    "What is the average rating of late and on-time orders?":
+        "Qual è la valutazione media degli ordini in ritardo e di quelli puntuali?",
+    "Which are the 5 best-selling categories in Bahia?": "Quali sono le 5 categorie più vendute in Bahia?",
+    "How many customers bought only once?": "Quanti clienti hanno acquistato una sola volta?",
+    "Model": "Modello",
+    "The model is writing the query. The first question takes about a minute, "
+    "because the model has to read the description of the data…":
+        "Il modello sta scrivendo la query. La prima domanda richiede circa un minuto, "
+        "perché il modello deve leggere la descrizione dei dati…",
+    "The model is reading the result…": "Il modello sta leggendo il risultato…",
+    "The model did not answer: {err}": "Il modello non ha risposto: {err}",
+    "The model did not find a working query in {n} attempts. Try to ask in another way.":
+        "Il modello non ha trovato una query funzionante in {n} tentativi. Prova a porre la domanda in un altro modo.",
+    "The summary of the model did not match the result, so it is hidden. "
+    "The figures below come straight from the warehouse.":
+        "Il riassunto del modello non corrispondeva al risultato, quindi è nascosto. "
+        "I dati qui sotto vengono direttamente dal data warehouse.",
+    "The query found no data.": "La query non ha trovato dati.",
+    "Only the first {n} rows are shown.": "Sono mostrate solo le prime {n} righe.",
+    "**The query written by the model**": "**La query scritta dal modello**",
+    "Queries that did not work: {n}": "Query che non hanno funzionato: {n}",
+    "See what the model reads": "Vedi che cosa legge il modello",
+    "Written by {model} in {seconds:.0f} seconds. The model can misread a question: "
+    "check that the query really asks what you meant.":
+        "Scritta da {model} in {seconds:.0f} secondi. Il modello può fraintendere una domanda: "
+        "controlla che la query chieda davvero quello che volevi sapere.",
 
     # ---------- 7. Delivery risk ----------
     "Training the model…": "Addestramento del modello…",

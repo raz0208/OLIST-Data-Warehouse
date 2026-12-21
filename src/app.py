@@ -1,5 +1,4 @@
 """Olist management dashboard. Run with: streamlit run src/app.py"""
-import time
 from string import Formatter
 
 import duckdb
@@ -7,10 +6,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-import analyst as ai
 import italian
 import predict
 import queries as q
+import text2sql as t2s
 
 st.set_page_config(page_title="Olist sales dashboard", page_icon=":material/storefront:", layout="wide")
 
@@ -29,7 +28,7 @@ def say(text: str, /, *args, **values) -> str:
 
 # The menus with translated options. The browser remembers a choice by the name it shows,
 # so the choices are sent again with their new names when the language changes.
-MENUS = ("f_category", "ai_category", "r_cat", "r_month", "query_")
+MENUS = ("f_category", "r_cat", "r_month", "query_")
 RESTORED = st.session_state.pop("restored", ())
 
 
@@ -433,125 +432,137 @@ with tab_customers:
             show(fig, "installments", 260)
     sources("repeat_rate", "payment_methods", "installments")
 
-# ---------- 6. AI analyst ----------
-def pick(df: pd.DataFrame, column: str, value: str, ascending: bool, minimum: int, size: str) -> str | None:
-    """The most extreme group with enough orders, to suggest a first analysis."""
-    big = df[df[size] >= minimum]
-    big = big if len(big) else df
-    return big.sort_values(value, ascending=ascending)[column].iloc[0] if len(big) else None
+# ---------- 6. AI analyst: the model writes the SQL ----------
+def index_of(options: list, value) -> int:
+    return options.index(value) if value in options else 0
 
 
-def topics(found: str) -> str:
-    """The state and category found in a question, such as "state SP, category toys"."""
-    return found.replace("state ", "stato ").replace("category ", "categoria ") if ITALIAN else found
-
-
-def run_analysis(kind: str, target: str | None, question: str, model: str) -> None:
-    """Collect the data, stream the model's answer and keep it for the next reruns."""
-    scope = "years " + ", ".join(map(str, years)) if years else "all years, September 2016 to October 2018"
-    with q.filtered(years=tuple(years)) as con:
-        if kind == "state":
-            task = say("Why do customers in {state} ({name}) give low ratings, "
-                       "compared with Brazil as a whole? What should Olist do?",
-                       state=target, name=ai.STATE_NAMES[target])
-            context, found = ai.state_ratings(con, target), ""
-        elif kind == "category":
-            task = say("Analyze the negative reviews of the category {category}. Is the problem the "
-                       "delivery, the product or the seller? What should Olist do?", category=target)
-            context, found = ai.category_reviews(con, target), ""
-        elif kind == "late":
-            task = say("Why are deliveries to {state} ({name}) late more often "
-                       "than in Brazil as a whole? What should Olist do?",
-                       state=target, name=ai.STATE_NAMES[target])
-            context, found = ai.late_deliveries(con, target), ""
-        else:
-            task = question
-            context, found = ai.question_context(con, question, choices["category"])
-    prompt = ai.build_prompt(task, context, scope)
-    st.markdown(f"#### {question}")
-    if found:
-        st.caption(say("Added details on {found}.", found=topics(found)))
-    start = time.time()
-    try:
-        with st.spinner(say("The model is reading the data…")):
-            answer = st.write_stream(ai.ask(model, prompt))
-    except Exception as err:  # the model stopped or Ollama closed
-        st.error(say("The model did not answer: {err}", err=err))
+def auto_chart(df: pd.DataFrame, key: str) -> None:
+    """A line for months and bars for groups, when the result is a list of names with a number."""
+    dates = [c for c in df if len(df) and hasattr(df[c].iloc[0], "strftime")]
+    numbers = [c for c in df if pd.api.types.is_numeric_dtype(df[c]) and c != "year"]
+    names = [c for c in df if c not in numbers and c not in dates]
+    if not names and not dates and len(numbers) > 1 and df[numbers[0]].is_unique:
+        names = [numbers.pop(0)]  # such as the number of installments, or the stars of a review
+    if not 2 <= len(df) <= 40 or not numbers or len(dates) + len(names) == 0:
         return
-    st.session_state.ai_answer = dict(question=question, answer=answer, prompt=prompt, model=model,
-                                      seconds=time.time() - start, found=found)
-    st.rerun()  # show the saved answer with its details
+    value = numbers[0]
+    data = df.dropna(subset=[value])
+    if data.empty or data[value].min() < 0:
+        return
+    pattern = "{value:,.0f}" if (data[value] % 1 == 0).all() else "{value:,.2f}"
+    if dates and not names:
+        trend(pd.DataFrame({"month": pd.to_datetime(data[dates[0]]), "value": data[value]}).sort_values("month"),
+              "value", key, f"<b>{pattern}</b>")
+    elif names and not dates and len(data) <= 30:
+        label = data[names].apply(lambda row: " · ".join(
+            nice(v) if c == "category" and isinstance(v, str) else str(v)[:8] if c.endswith("_id") else str(v)
+            for c, v in row.items()), axis=1)
+        if label.is_unique and label.str.len().max() <= 60:
+            bars(pd.DataFrame({"label": label, "value": data[value]}), "label", "value", key,
+                 pattern, f"<b>{pattern}</b><br>{{label}}")
+    else:
+        return
+    st.caption(value.replace("_", " ").capitalize())
+
+
+def show_attempts(result: t2s.Result) -> None:
+    if result.failed:
+        with st.expander(say("Queries that did not work: {n}", n=len(result.failed)), icon=":material/build:"):
+            for sql, reason in result.failed:
+                st.code(sql, language="sql")
+                st.caption(reason)
+
+
+def show_answer(result: t2s.Result, new: bool) -> None:
+    """The answer, the chart, the rows and the query. A new answer is written while the rest is already visible."""
+    st.markdown(f"#### {result.question}")
+    if result.clarification:
+        st.info(result.clarification, icon=":material/help:")
+    elif result.rows is None:
+        st.error(say("The model did not find a working query in {n} attempts. Try to ask in another way.",
+                     n=len(result.failed)))
+    elif result.rows.empty:
+        st.info(say("The query found no data."), icon=":material/search_off:")
+    else:
+        answer = st.empty()
+        no_answer = say("The summary of the model did not match the result, so it is hidden. "
+                        "The figures below come straight from the warehouse.")
+        if not new:
+            answer.markdown(result.answer.replace("$", r"\$") or no_answer)
+        auto_chart(result.rows, "ai_chart")
+        st.dataframe(result.rows.rename(columns=lambda c: c.replace("_", " ").capitalize()),
+                     hide_index=True, width="stretch", height="auto" if len(result.rows) <= 10 else 320)
+        if len(result.rows) >= t2s.MAX_ROWS:
+            st.caption(say("Only the first {n} rows are shown.", n=t2s.MAX_ROWS))
+    if result.sql:
+        st.markdown(say("**The query written by the model**"))
+        st.code(result.sql, language="sql")
+    show_attempts(result)
+    with st.expander(say("See what the model reads"), icon=":material/description:"):
+        st.code(result.prompt, language=None, wrap_lines=True, height=400)
+    st.caption(say("Written by {model} in {seconds:.0f} seconds. The model can misread a question: "
+                   "check that the query really asks what you meant.", model=result.model, seconds=result.seconds))
+    if new and result.rows is not None and len(result.rows):
+        # Each write replaces the previous one. Never put a spinner or a container in this placeholder:
+        # replacing it while the spinner is still inside crashes the page in the browser.
+        answer.caption(say("The model is reading the result…"))
+        text = ""
+        for piece in t2s.explain(result):
+            text += piece
+            answer.markdown(text.replace("$", r"\$"))  # "$" would start a formula
+        if not result.answer:
+            answer.markdown(no_answer)
 
 
 with tab_ai:
-    heading("Ask the AI analyst",
-            "A language model running on this computer reads summaries from the warehouse and a "
-            "sample of reviews, then suggests causes and actions. Nothing leaves the computer. "
-            "It uses the year filter only. An answer takes about a minute.")
-    models = ai.installed_models()
+    heading("Ask the data",
+            "Write a question in English or Italian. A language model running on this computer turns it into SQL, "
+            "the warehouse runs the query, and the model explains the result. Nothing leaves the computer. "
+            "The filters do not apply here: name the year, state or category in the question.")
+    models = t2s.installed_models()
     if models is None:
         st.warning(say("Ollama is not running. Install it from ollama.com and start it, "
-                       "then run `ollama pull {model}` in a terminal.", model=ai.DEFAULT_MODEL),
+                       "then run `ollama pull {model}` in a terminal.", model=t2s.DEFAULT_MODEL),
                    icon=":material/power_off:")
     elif not models:
         st.warning(say("Ollama has no model yet. Run `ollama pull {model}` in a terminal, "
-                       "then reload this page.", model=ai.DEFAULT_MODEL), icon=":material/download:")
+                       "then reload this page.", model=t2s.DEFAULT_MODEL), icon=":material/download:")
+    elif not t2s.ready():
+        st.warning(say("The warehouse was built with an older version of the project. "
+                       "Run `python src/etl.py`, then reload this page."), icon=":material/update:")
     else:
-        model = st.selectbox(say("Model"), models, index=models.index(ai.DEFAULT_MODEL)
-                             if ai.DEFAULT_MODEL in models else 0, key="ai_model")
-        state_names = lambda s: f"{s} – {ai.STATE_NAMES.get(s, s)}"  # noqa: E731
-        all_states, all_cats = choices["customer_state"], by_name(choices["category"])
-
-        def index_of(options, value):
-            return options.index(value) if value in options else 0
-
-        low_state = states[0] if states else pick(rated, "state", "avg_rating", True, 300, "rated_orders")
-        late_state = states[0] if states else pick(
-            d["delivery_by_state"], "state", "late_pct", False, 300, "delivered_orders")
-        low_cat = categories[0] if categories else pick(
-            d["rating_by_category"], "category", "avg_rating", True, 300, "rated_orders")
-
-        request = None
-        cards = st.columns(3)
-        with cards[0].container(border=True):
-            st.markdown(say("**Low ratings in a state**"))
-            s1 = st.selectbox(say("State"), all_states, index_of(all_states, low_state),
-                              format_func=state_names, key="ai_state_rating")
-            if st.button(say("Diagnose ratings"), key="ai_b1", width="stretch", icon=":material/star_half:"):
-                request = ("state", s1, say("Why does {state} have low ratings?", state=state_names(s1)))
-        with cards[1].container(border=True):
-            st.markdown(say("**Negative reviews in a category**"))
-            c1 = st.selectbox(say("Category"), all_cats, first_choice("ai_category", index_of(all_cats, low_cat)),
-                              format_func=nice, key="ai_category")
-            if st.button(say("Analyze reviews"), key="ai_b2", width="stretch", icon=":material/reviews:"):
-                request = ("category", c1,
-                           say("What do the negative reviews of {category} say?", category=nice(c1).lower()))
-        with cards[2].container(border=True):
-            st.markdown(say("**Late deliveries in a state**"))
-            s2 = st.selectbox(say("State"), all_states, index_of(all_states, late_state),
-                              format_func=state_names, key="ai_state_late")
-            if st.button(say("Diagnose delays"), key="ai_b3", width="stretch", icon=":material/local_shipping:"):
-                request = ("late", s2, say("Why are deliveries to {state} late?", state=state_names(s2)))
-
+        asked = None
         with st.form("ai_question", border=False):
-            text = st.text_input(say("Or ask your own question"), key="ai_text",
-                                 placeholder=say("For example: which categories should we fix first, and why?"))
-            if st.form_submit_button(say("Ask"), key="ai_ask", icon=":material/send:") and text.strip():
-                request = ("question", None, text.strip())
+            left, right = st.columns([4, 1], vertical_alignment="bottom")
+            text = left.text_input(say("Your question"), key="ai_text",
+                                   placeholder=say("For example: how many orders did we receive in May 2018?"))
+            if right.form_submit_button(say("Ask"), key="ai_ask", icon=":material/send:",
+                                        width="stretch") and text.strip():
+                asked = text.strip()
+        ideas = ["Which 5 states have the highest revenue?",
+                 "Show the number of orders per month in 2018",
+                 "Which 10 categories have the highest percentage of late deliveries?",
+                 "What is the average rating of late and on-time orders?",
+                 "Which are the 5 best-selling categories in Bahia?",
+                 "How many customers bought only once?"]
+        for i, column in enumerate(st.columns(3) + st.columns(3)):
+            if column.button(say(ideas[i]), key=f"ai_idea_{i}", width="stretch"):
+                asked = say(ideas[i])
+        model = st.selectbox(say("Model"), models, index_of(models, t2s.DEFAULT_MODEL), key="ai_model")
 
-        if request:
-            run_analysis(request[0], request[1], request[2], model)
-        elif "ai_answer" in st.session_state:
-            saved = st.session_state.ai_answer
-            st.markdown(f"#### {saved['question']}")
-            if saved["found"]:
-                st.caption(say("Added details on {found}.", found=topics(saved["found"])))
-            st.markdown(saved["answer"])
-            st.caption(say("Answered by {model} in {seconds:.0f} seconds. "
-                           "Check important numbers against the other tabs before acting on them.",
-                           model=saved["model"], seconds=saved["seconds"]))
-            with st.expander(say("See the data sent to the model"), icon=":material/database:"):
-                st.code(saved["prompt"], language=None, wrap_lines=True)
+        if asked:
+            st.session_state.pop("ai_result", None)
+            try:
+                with st.spinner(say("The model is writing the query. The first question takes about a minute, "
+                                    "because the model has to read the description of the data…")):
+                    result = t2s.ask(model, asked)
+                st.session_state.ai_result = result
+                show_answer(result, new=True)
+            except Exception as err:  # the model stopped or Ollama closed
+                st.error(say("The model did not answer: {err}", err=err))
+        elif "ai_result" in st.session_state:
+            show_answer(st.session_state.ai_result, new=False)
 
 # ---------- 7. Delivery risk ----------
 @st.cache_resource(show_spinner=say("Training the model…"))
